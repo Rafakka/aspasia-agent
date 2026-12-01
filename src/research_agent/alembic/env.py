@@ -24,7 +24,13 @@ from research_agent.core.persistence.base import Base
 from research_agent.core.persistence.models.resource import ResourceRecord
 from research_agent.core.persistence.models.source import SourceRecord
 from research_agent.core.persistence.models.verified_source import VerifiedSourceRecord
-
+from research_agent.core.persistence.models.evidence import EvidenceRecord
+from research_agent.core.persistence.models.evidence_occurrence import (
+    EvidenceOccurrenceRecord
+)
+from research_agent.core.persistence.models.extraction_run import (
+    ExtractionRunRecord,
+)
 
 target_metadata = Base.metadata
 
