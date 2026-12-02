@@ -5,11 +5,14 @@ import pytest
 
 from langgraph.types import Command
 from langgraph.checkpoint.memory import MemorySaver
-from sqlalchemy.orm import sessionmaker
+
 
 from research_agent import nodes
 from research_agent.core.persistence.repositories.verified_source_registry import (
     VerifiedSourceRegistry,
+)
+from research_agent.core.persistence.repositories.sqlalchemy_verified_source_reader import (
+    SQLAlchemyVerifiedSourceReader,
 )
 from research_agent.discovery.models import SearchResult
 from research_agent.discovery.runtime import ResearchContext
@@ -71,14 +74,9 @@ def test_source_selection_flow(
         registry.add(registered_source.id)
         session.commit()
 
-    session_factory = sessionmaker(
-        bind=session.get_bind(),
-        autoflush=False,
-        expire_on_commit=False,
-    )
-
     context = ResearchContext(
-        session_factory=session_factory,
+            verified_source_reader=SQLAlchemyVerifiedSourceReader(lambda: session),
+
     )
 
     # ---------------------------------------------------------

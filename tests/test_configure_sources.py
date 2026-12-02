@@ -3,25 +3,27 @@ from types import SimpleNamespace
 
 import pytest
 
-from sqlalchemy.orm import sessionmaker
-
 from research_agent import nodes
 from research_agent.discovery.runtime import ResearchContext
-from research_agent.discovery.source_selection import (
-    SourceSelectionMode,
-)
+from research_agent.discovery.source_selection import SourceSelectionMode
+
+
+class FakeVerifiedSourceReader:
+    def __init__(self, domains: set[str]):
+        self.domains = domains
+
+    def list_verified_domains(self) -> set[str]:
+        return self.domains
 
 
 @pytest.fixture
-def runtime(session):
-    factory = sessionmaker(
-        bind=session.get_bind(),
-        autoflush=False,
-        expire_on_commit=False,
-    )
+def runtime():
+    reader = FakeVerifiedSourceReader({"bbc.com"})
 
     return SimpleNamespace(
-        context=ResearchContext(session_factory=factory)
+        context=ResearchContext(
+            verified_source_reader=reader
+        )
     )
 
 
@@ -69,10 +71,15 @@ def test_configure_sources_uses_all_when_user_declines(
 
 
 def test_configure_sources_falls_back_to_all_when_catalog_is_empty(
-    runtime,
     monkeypatch,
     caplog,
 ):
+    runtime = SimpleNamespace(
+        context=ResearchContext(
+            verified_source_reader=FakeVerifiedSourceReader(set())
+        )
+    )
+
     monkeypatch.setattr(
         nodes,
         "interrupt",

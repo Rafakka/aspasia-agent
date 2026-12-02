@@ -1,19 +1,19 @@
-
-from sqlalchemy import create_engine, text
-from sqlalchemy.orm import sessionmaker
-
 from research_agent.discovery.runtime import ResearchContext
 
 
-def test_research_context_provides_session_factory():
-    engine = create_engine("sqlite://")
-    factory = sessionmaker(bind=engine)
+class FakeVerifiedSourceReader:
+    def list_verified_domains(self) -> set[str]:
+        return {"bbc.com"}
 
-    context = ResearchContext(session_factory=factory)
 
-    with context.session_factory() as session:
-        result = session.execute(text("SELECT 1")).scalar_one()
+def test_research_context_provides_verified_source_reader():
+    reader = FakeVerifiedSourceReader()
 
-    assert result == 1
+    context = ResearchContext(
+        verified_source_reader=reader
+    )
 
-    engine.dispose()
+    assert context.verified_source_reader is reader
+    assert context.verified_source_reader.list_verified_domains() == {
+        "bbc.com"
+    }

@@ -28,10 +28,6 @@ from research_agent.discovery.source_selection import (
 
 from research_agent.discovery.fetcher import fetch_resources
 
-from research_agent.core.persistence.repositories.verified_source_registry import (
-        VerifiedSourceRegistry,
-        )
-
 from . import config, llm
 from .toolkit import filters, search as search_tool
 
@@ -179,9 +175,9 @@ def configure_sources(
 ) -> dict:
     """Configure whether research should use the verified source catalog."""
 
-    with runtime.context.session_factory() as session:
-        registry = VerifiedSourceRegistry(session)
-        verified_domains = registry.list_verified_domains()
+    verified_domains = (
+                        runtime.context.verified_source_reader.list_verified_domains()
+                        )
 
     decision = interrupt(
         {

@@ -20,6 +20,11 @@ from .database import SessionLocal
 from .graph import compile_graph
 from .tracing import setup_tracing
 
+
+from research_agent.core.persistence.repositories.sqlalchemy_verified_source_reader import (
+    SQLAlchemyVerifiedSourceReader,
+)
+
 from research_agent.discovery.runtime import ResearchContext
 
 log = logging.getLogger("research_agent.cli")
@@ -189,14 +194,16 @@ def main() -> None:
     app = compile_graph()
     run_config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
-    context = ResearchContext(session_factory=SessionLocal)
+    context = ResearchContext(
+        verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal)
+    )
 
     result = _stream_graph(
-            app,
-            {"topic":args.topic},
-            run_config,
-            context,
-            )
+        app,
+        {"topic": args.topic},
+        run_config,
+        context,
+    )
 
     while "__interrupt__" in result:
         payload = result["__interrupt__"][0].value
