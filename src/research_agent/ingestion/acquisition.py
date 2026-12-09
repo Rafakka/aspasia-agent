@@ -12,10 +12,12 @@ from pydantic import BaseModel
 
 from research_agent.core.models.resource import Resource, ResourceType
 from research_agent.ingestion.detector import detect_resource_type
-from research_agent.ingestion.storage import store_resource
 from research_agent.ingestion.workers.html import extract_html
 from research_agent.discovery.models import SearchResult
 
+from research_agent.application.ports.resource_storage import ResourceStorage
+
+from research_agent.ingestion.storage import get_file_extension
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +134,7 @@ def _failure(
 
 def acquire_resource(
     search_result: SearchResult,
+    resource_storage: ResourceStorage,
     options: AcquisitionOptions | None = None,
 ) -> AcquisitionResult:
     """
@@ -248,10 +251,18 @@ def acquire_resource(
     # 4. Store original resource when requested.
     if options.store_original:
         try:
-            resource = store_resource(
-                resource=resource,
+            stored_resource = resource_storage.store(
+                resource_id=resource.id,
                 content=content,
+                extension=get_file_extension(resource),
             )
+
+            resource = resource.model_copy(
+                    update={
+                        "content_hash": stored_resource.content_hash,
+                        "storage_path": stored_resource.storage_path,
+                        }
+                    )
 
         except (OSError, ValueError) as exc:
             logger.exception(

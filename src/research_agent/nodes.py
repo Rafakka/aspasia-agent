@@ -354,13 +354,17 @@ def select_sources(state: ResearchState) -> dict:
 
     return {"search_results": chosen}
 
-def fetch(state: ResearchState) -> dict:
+def fetch(
+        state: ResearchState,
+        runtime: Runtime[ResearchContext],
+        ) -> dict:
 
     start = perf_counter()
 
     acquired_resources = fetch_resources(
         search_results=state.get("search_results", []),
         acquired_resources=state.get("acquired_resources", []),
+        resource_storage=runtime.context.resource_storage,
     )
 
     duration = perf_counter() - start

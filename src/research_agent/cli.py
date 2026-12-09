@@ -27,6 +27,8 @@ from research_agent.core.persistence.repositories.sqlalchemy_verified_source_rea
 
 from research_agent.discovery.runtime import ResearchContext
 
+from research_agent.ingestion.storage import LocalResourceStorage
+
 log = logging.getLogger("research_agent.cli")
 
 class Spinner:
@@ -195,7 +197,8 @@ def main() -> None:
     run_config = {"configurable": {"thread_id": str(uuid.uuid4())}}
 
     context = ResearchContext(
-        verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal)
+        verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal),
+        resource_storage=LocalResourceStorage(),
     )
 
     result = _stream_graph(

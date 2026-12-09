@@ -11,6 +11,21 @@ from research_agent.ingestion.acquisition import (
     ResourceType,
 )
 
+from unittest.mock import MagicMock
+
+from research_agent.application.ports.resource_storage import (
+    StoredResource,
+)
+
+def make_resource_storage():
+    storage = MagicMock()
+
+    storage.store.return_value = StoredResource(
+        storage_path="test-resource.pdf",
+        content_hash="a" * 64,
+    )
+
+    return storage
 
 def make_search_result(
     url="https://example.com/redirect",
@@ -57,12 +72,6 @@ def mock_html_pipeline(monkeypatch):
 
     monkeypatch.setattr(
         acquisition,
-        "store_resource",
-        lambda resource, content: resource,
-    )
-
-    monkeypatch.setattr(
-        acquisition,
         "extract_html",
         lambda content, url: "Extracted article content",
     )
@@ -90,8 +99,11 @@ def assert_result_error(
 def test_invalid_options_preserves_original_url():
     original_url = "https://example.com/redirect"
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
         options=AcquisitionOptions(
             store_original=False,
             extract_content=False,
@@ -125,8 +137,15 @@ def test_download_failure_preserves_original_url(monkeypatch):
         fake_get,
     )
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=True,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -152,8 +171,15 @@ def test_http_error_after_redirect_preserves_final_url(monkeypatch):
 
     mock_download(monkeypatch, response)
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=True,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -180,8 +206,15 @@ def test_empty_resource_preserves_urls(monkeypatch):
 
     mock_download(monkeypatch, response)
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=True,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -217,8 +250,15 @@ def test_resource_detection_failure_preserves_urls(monkeypatch):
         fake_detection,
     )
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=True,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -251,17 +291,16 @@ def test_storage_failure_preserves_resource_and_urls(monkeypatch):
         lambda **kwargs: ResourceType.HTML,
     )
 
-    def fake_storage(resource, content):
-        raise OSError("Storage failed")
-
-    monkeypatch.setattr(
-        acquisition,
-        "store_resource",
-        fake_storage,
-    )
+    resource_storage = make_resource_storage()
+    resource_storage.store.side_effect = OSError("Storage failed")
 
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=True,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -299,14 +338,15 @@ def test_pdf_unsupported_extraction_preserves_urls(monkeypatch):
         lambda **kwargs: ResourceType.PDF,
     )
 
-    monkeypatch.setattr(
-        acquisition,
-        "store_resource",
-        lambda resource, content: resource,
-    )
+    resource_storage = make_resource_storage()
 
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
+        options=AcquisitionOptions(
+            store_original=False,
+            extract_content=True,
+        ),
     )
 
     assert_result_error(
@@ -343,13 +383,18 @@ def test_pdf_without_storage_preserves_urls(monkeypatch):
         lambda **kwargs: ResourceType.PDF,
     )
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
         options=AcquisitionOptions(
             store_original=False,
             extract_content=True,
         ),
     )
+
+    resource_storage.store.assert_not_called()
 
     assert_result_error(
         result,
@@ -381,12 +426,6 @@ def test_html_extraction_failure_preserves_urls(monkeypatch):
         lambda **kwargs: ResourceType.HTML,
     )
 
-    monkeypatch.setattr(
-        acquisition,
-        "store_resource",
-        lambda resource, content: resource,
-    )
-
     def fake_extraction(content, url):
         raise RuntimeError("Extraction failed")
 
@@ -396,8 +435,11 @@ def test_html_extraction_failure_preserves_urls(monkeypatch):
         fake_extraction,
     )
 
+    resource_storage= make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
     )
 
     assert_result_error(
@@ -433,8 +475,11 @@ def test_empty_extraction_preserves_urls(monkeypatch):
         lambda content, url: "",
     )
 
+    resource_storage = make_resource_storage()
+
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
     )
 
     assert_result_error(
@@ -486,14 +531,11 @@ def test_unsupported_resource_type_preserves_urls(monkeypatch):
         lambda **kwargs: unsupported_type,
     )
 
-    monkeypatch.setattr(
-        acquisition,
-        "store_resource",
-        lambda resource, content: resource,
-    )
+    resource_storage = make_resource_storage()
 
     result = acquisition.acquire_resource(
         search_result=make_search_result(original_url),
+        resource_storage=resource_storage,
     )
 
     assert_result_error(

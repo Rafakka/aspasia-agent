@@ -1,7 +1,7 @@
 
 import httpx
 
-from unittest.mock import patch
+from unittest.mock import patch, MagicMock
 
 from research_agent.discovery.models import SearchResult
 from research_agent.core.models.resource import ResourceType
@@ -11,6 +11,21 @@ from research_agent.ingestion.acquisition import (
     AcquisitionStatus,
 )
 
+from unittest.mock import MagicMock
+
+from research_agent.application.ports.resource_storage import (
+    StoredResource,
+)
+
+def make_resource_storage():
+    storage = MagicMock()
+
+    storage.store.return_value = StoredResource(
+        storage_path="test-resource.pdf",
+        content_hash="a" * 64,
+    )
+
+    return storage
 
 def test_pdf_is_stored_without_extraction():
     original_url = "https://example.com/document.pdf"
@@ -44,9 +59,13 @@ def test_pdf_is_stored_without_extraction():
             ),
         ),
     ):
+
+        resource_storage = make_resource_storage()
+
         result = acquire_resource(
-            search_result,
-            AcquisitionOptions(
+            search_result=search_result,
+            resource_storage=resource_storage,
+            options=AcquisitionOptions(
                 store_original=True,
                 extract_content=True,
             ),

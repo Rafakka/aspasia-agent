@@ -17,6 +17,10 @@ from research_agent.ingestion.acquisition import (
     acquire_resource,
 )
 
+from research_agent.application.ports.resource_storage import (
+    ResourceStorage,
+)
+
 log = logging.getLogger(__name__)
 
 def _get_resource_urls(
@@ -178,6 +182,7 @@ def _prepare_acquisition_jobs(
 def _execute_acquisition_jobs(
     jobs: list[dict],
     options: AcquisitionOptions,
+    resource_storage: ResourceStorage,
 ) -> dict[int, tuple[AcquiredResource, int | None]]:
 
     # Execute acquisitions concurrently amd collet their results
@@ -192,6 +197,7 @@ def _execute_acquisition_jobs(
             executor.submit(
                 acquire_resource,
                 search_result=job["result"],
+                resource_storage=resource_storage,
                 options=options,
             ): job
             for job in jobs
@@ -266,6 +272,7 @@ def _consolidate_acquisition_results(
 def fetch_resources(
         search_results: list[SearchResult],
         acquired_resources: list[AcquiredResource],
+        resource_storage: ResourceStorage,
         ) -> list[AcquiredResource]:
 
     accumulated_resources = list(acquired_resources)
@@ -281,7 +288,11 @@ def fetch_resources(
             )
 
 
-    completed_results = _execute_acquisition_jobs(jobs, options)
+    completed_results = _execute_acquisition_jobs(
+            jobs,
+            options,
+            resource_storage,
+            )
 
     return _consolidate_acquisition_results(
             completed_results,
