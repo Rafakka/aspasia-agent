@@ -1,7 +1,5 @@
 from unittest.mock import MagicMock
 
-from datetime import datetime, timezone
-
 import pytest
 
 from langgraph.types import Command
@@ -78,7 +76,7 @@ def test_source_selection_flow(
     context = ResearchContext(
             verified_source_reader=SQLAlchemyVerifiedSourceReader(lambda: session),
             resource_storage=MagicMock(),
-
+            language_model=MagicMock(),
     )
 
     # ---------------------------------------------------------

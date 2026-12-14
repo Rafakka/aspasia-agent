@@ -8,38 +8,51 @@ from research_agent.ingestion.acquisition import (
 )
 from research_agent.state import AcquiredResource
 
+from types import SimpleNamespace
 
-def test_synthesize_without_resources(monkeypatch):
-    def fail_if_called():
-        raise AssertionError("LLM should not be called")
+from research_agent.application.ports.language_model import GenerationResult
 
-    monkeypatch.setattr(nodes.llm, "get_llm", fail_if_called)
+def test_synthesize_without_resources():
+    class FakeLLM:
+        def generate(self, prompt):
+            raise AssertionError("LLM should not be called")
 
-    result = nodes.synthesize({"acquired_resources": []})
+    runtime = SimpleNamespace(
+        context=SimpleNamespace(language_model=FakeLLM())
+    )
+
+    result = nodes.synthesize(
+        {"acquired_resources": []},
+        runtime,
+    )
 
     assert result["report"] == (
         "zero recursos, favor consultar busca de fontes"
     )
 
-def test_synthesize_uses_acquired_resources(monkeypatch):
-    class FakeResponse:
-        text = "# Research Report"
-        usage_metadata = None
-
+def test_synthesize_uses_acquired_resources():
     class FakeLLM:
-        def invoke(self, prompt):
+        def generate(self, prompt):
             assert "Useful extracted content" in prompt
             assert "https://source.com" in prompt
             assert "Source A" in prompt
-            return FakeResponse()
 
-    monkeypatch.setattr(nodes.llm, "get_llm", lambda: FakeLLM())
+            return GenerationResult(
+                text="# Research Report",
+                usage=None,
+            )
+
+    runtime = SimpleNamespace(
+        context=SimpleNamespace(language_model=FakeLLM())
+    )
 
     resource = AcquiredResource(
-        discoveries=[SearchResult(
-            title="Source A",
-            url="https://source.com",
-        )],
+        discoveries=[
+            SearchResult(
+                title="Source A",
+                url="https://source.com",
+            )
+        ],
         acquisition=AcquisitionResult(
             status=AcquisitionStatus.SUCCESS,
             extracted_content="Useful extracted content",
@@ -54,7 +67,8 @@ def test_synthesize_uses_acquired_resources(monkeypatch):
                 "outline": ["Background"],
             },
             "acquired_resources": [resource],
-        }
+        },
+        runtime,
     )
 
     assert result["report"] == "# Research Report"

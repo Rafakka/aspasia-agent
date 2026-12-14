@@ -29,6 +29,8 @@ from research_agent.discovery.runtime import ResearchContext
 
 from research_agent.ingestion.storage import LocalResourceStorage
 
+from research_agent.ollama_language_model import OllamaLanguageModel
+
 log = logging.getLogger("research_agent.cli")
 
 class Spinner:
@@ -199,6 +201,7 @@ def main() -> None:
     context = ResearchContext(
         verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal),
         resource_storage=LocalResourceStorage(),
+        language_model=OllamaLanguageModel(),
     )
 
     result = _stream_graph(

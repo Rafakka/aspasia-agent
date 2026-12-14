@@ -28,7 +28,7 @@ from research_agent.discovery.source_selection import (
 
 from research_agent.discovery.fetcher import fetch_resources
 
-from . import config, llm
+from . import config
 from .toolkit import filters, search as search_tool
 
 from .state import (
@@ -101,8 +101,12 @@ Requirements:
 - Do not invent facts that are not in the sources."""
 
 
-def plan(state: ResearchState) -> dict:
+def plan(
+        state: ResearchState,
+        runtime: Runtime[ResearchContext],
+        ) -> dict:
     """Draft (or, with human feedback, redraft) the research plan."""
+
     feedback = state.get("feedback", "")
     feedback_block = (
         f"\nA human reviewer rejected the previous plan with this feedback — address it:\n"
@@ -110,19 +114,17 @@ def plan(state: ResearchState) -> dict:
         if feedback
         else ""
     )
+
     log.info("plan: drafting plan for topic %r%s", state["topic"], " (revision)" if feedback else "")
 
-    planner = llm.get_llm().with_structured_output(ResearchPlan)
-
+    prompt = PLAN_PROMPT.format(
+            topic=state["topic"],
+            feedback_block=feedback_block,
+            )
     try:
         writer = get_stream_writer()
     except RuntimeError:
         writer = lambda event: None
-
-    prompt = PLAN_PROMPT.format(
-        topic=state["topic"],
-        feedback_block=feedback_block,
-    )
 
     writer(operation_started("planner"))
 
@@ -130,7 +132,10 @@ def plan(state: ResearchState) -> dict:
     status = "success"
 
     try:
-        research_plan = planner.invoke(prompt)
+        research_plan = runtime.context.language_model.generate_structured(
+            prompt=prompt,
+            schema=ResearchPlan,
+        )
     except Exception:
         status = "error"
         raise
@@ -283,8 +288,12 @@ def search(state: ResearchState) -> dict:
         "search_round": round_num,
     }
 
-def select_sources(state: ResearchState) -> dict:
+def select_sources(
+    state: ResearchState,
+    runtime: Runtime[ResearchContext],
+) -> dict:
     """LLM triage: pick which search results are worth fetching."""
+
     candidates = state["search_results"]
     if not candidates:
         return {"search_results": []}
@@ -293,8 +302,6 @@ def select_sources(state: ResearchState) -> dict:
         f"- {r.title}\n  {r.url}\n  {r.snippet}"
         for r in candidates[:40]
     )
-
-    selector = llm.get_llm().with_structured_output(SourceSelection)
 
     prompt = SELECT_PROMPT.format(
         objective=state["plan"]["objective"],
@@ -319,7 +326,10 @@ def select_sources(state: ResearchState) -> dict:
     status = "success"
 
     try:
-        selection = selector.invoke(prompt)
+        selection = runtime.context.language_model.generate_structured(
+            prompt=prompt,
+            schema=SourceSelection,
+        )
     except Exception:
         status = "error"
         raise
@@ -340,10 +350,11 @@ def select_sources(state: ResearchState) -> dict:
     )
 
     by_url = {r.url: r for r in candidates}
+
     chosen = [
-        by_url[u]
-        for u in selection.urls
-        if u in by_url
+        by_url[url]
+        for url in selection.urls
+        if url in by_url
     ][: config.MAX_SOURCES]
 
     log.info(
@@ -353,6 +364,7 @@ def select_sources(state: ResearchState) -> dict:
     )
 
     return {"search_results": chosen}
+
 
 def fetch(
         state: ResearchState,
@@ -418,7 +430,10 @@ def route_after_fetch(state: ResearchState) -> str:
     return "search"
 
 
-def synthesize(state: ResearchState) -> dict:
+def synthesize(
+        state: ResearchState,
+        runtime: Runtime[ResearchContext],
+        ) -> dict:
     """Write the final cited markdown report from acquired resources."""
 
     usable_resources = [
@@ -471,14 +486,15 @@ def synthesize(state: ResearchState) -> dict:
     with open("debug_synthesis_prompt.txt", "w", encoding="utf-8") as file:
         file.write(prompt)
 
-    response = llm.get_llm().invoke(prompt)
-    usage = getattr(response, "usage_metadata", None)
+    response = runtime.context.language_model.generate(prompt)
+
+    usage = response.usage
 
     if usage:
         log.info(
             "synthesize: done (input_tokens=%s output_tokens=%s)",
-            usage.get("input_tokens"),
-            usage.get("output_tokens"),
+            usage.input_tokens,
+            usage.output_tokens,
         )
 
     return {"report": response.text}

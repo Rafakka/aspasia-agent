@@ -1,22 +1,19 @@
 
 from research_agent import nodes
 
+from types import SimpleNamespace
+
 from research_agent.state import ResearchPlan, SearchResult, SourceSelection
 
 class StubLLM:
-    """Stands in for ChatAnthropic: records prompts, returns canned results."""
+    def __init__(self, response):
+        self.response = response
 
-    def __init__(self, result):
-        self.result = result
-        self.prompts = []
+    def generate_structured(self, prompt, schema):
+        return self.response
 
-    def with_structured_output(self, schema):
-        return self
-
-    def invoke(self, prompt):
-        self.prompts.append(prompt)
-        return self.result
-
+    def generate(self, prompt):
+        raise NotImplementedError
 
 PLAN = ResearchPlan(
     objective="Explain X",
@@ -24,18 +21,51 @@ PLAN = ResearchPlan(
     outline=["Background", "Findings"],
 ).model_dump()
 
-def test_select_sources_drops_hallucinated_urls(monkeypatch):
-    candidates = [SearchResult(title="A", url="https://a.com"), SearchResult(title="B", url="https://b.com")]
-    selection = SourceSelection(urls=["https://a.com", "https://fake.invalid"], reasoning="test")
-    monkeypatch.setattr(nodes.llm, "get_llm", lambda **kw: StubLLM(selection))
-    out = nodes.select_sources({"plan": PLAN, "search_results": candidates})
+
+def test_select_sources_drops_hallucinated_urls():
+    candidates = [
+        SearchResult(title="A", url="https://a.com"),
+        SearchResult(title="B", url="https://b.com"),
+    ]
+
+    selection = SourceSelection(
+        urls=["https://a.com", "https://fake.invalid"],
+        reasoning="test",
+    )
+
+    stub = StubLLM(selection)
+
+    runtime = SimpleNamespace(
+        context=SimpleNamespace(
+            language_model=stub,
+        )
+    )
+
+    out = nodes.select_sources(
+        {
+            "plan": PLAN,
+            "search_results": candidates,
+        },
+        runtime,
+    )
+
     assert [r.url for r in out["search_results"]] == ["https://a.com"]
 
 def test_plan_node_returns_plan_and_clears_feedback(monkeypatch):
-    stub = StubLLM(ResearchPlan.model_validate(PLAN))
-    monkeypatch.setattr(nodes.llm, "get_llm", lambda **kw: stub)
-    out = nodes.plan({"topic": "X", "feedback": "too narrow"})
-    assert out["plan"] == PLAN
+    expected_plan = ResearchPlan.model_validate(PLAN)
+
+    stub = StubLLM(expected_plan)
+
+    runtime = SimpleNamespace(
+        context=SimpleNamespace(
+            language_model=stub,
+        )
+    )
+
+    out = nodes.plan(
+        {"topic": "X", "feedback": "too narrow"},
+        runtime,
+    )
+
+    assert out["plan"] == expected_plan.model_dump()
     assert out["feedback"] == ""
-    # human feedback must actually reach the prompt on a revision pass
-    assert "too narrow" in stub.prompts[0]

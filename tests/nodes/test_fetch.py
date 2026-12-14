@@ -30,6 +30,7 @@ def make_runtime():
     context = ResearchContext(
         verified_source_reader=MagicMock(),
         resource_storage=MagicMock(),
+        language_model=MagicMock(),
     )
 
     return Runtime(context=context)
