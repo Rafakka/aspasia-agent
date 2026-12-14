@@ -26,6 +26,7 @@ def make_runtime():
         verified_source_reader=MagicMock(),
         resource_storage=MagicMock(),
         language_model=MagicMock(),
+        event_publisher=MagicMock(),
     )
 
     return Runtime(context=context)

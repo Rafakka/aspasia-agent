@@ -32,8 +32,10 @@ def build_graph():
 
 
 def compile_graph(checkpointer=None):
-    # interrupt() requires a checkpointer so the run can pause and resume
-    return build_graph().compile(checkpointer=checkpointer or MemorySaver())
+    if checkpointer is None:
+        checkpointer = MemorySaver()
+
+    return build_graph().compile(checkpointer=checkpointer)
 
 
 if __name__ == "__main__":

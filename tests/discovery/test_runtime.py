@@ -14,6 +14,7 @@ def test_research_context_provides_verified_source_reader():
         verified_source_reader=reader,
         resource_storage=MagicMock(),
         language_model=MagicMock(),
+        event_publisher=MagicMock(),
     )
 
     assert context.verified_source_reader is reader

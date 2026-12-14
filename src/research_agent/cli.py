@@ -5,31 +5,28 @@ the finished report to reports/.
 """
 
 import argparse
+import itertools
 import logging
 import re
 import sys
+import threading
 import uuid
 from pathlib import Path
-import itertools
-import sys
-import threading
 
 from langgraph.types import Command
-
-from .database import SessionLocal
-from .graph import compile_graph
-from .tracing import setup_tracing
-
 
 from research_agent.core.persistence.repositories.sqlalchemy_verified_source_reader import (
     SQLAlchemyVerifiedSourceReader,
 )
 
+from research_agent.infraestructure.events.in_memory_event_publisher import InMemoryEventPublisher
 from research_agent.discovery.runtime import ResearchContext
-
 from research_agent.ingestion.storage import LocalResourceStorage
-
 from research_agent.ollama_language_model import OllamaLanguageModel
+
+from .database import SessionLocal
+from .graph import compile_graph
+from .tracing import setup_tracing
 
 log = logging.getLogger("research_agent.cli")
 
@@ -60,6 +57,23 @@ class Spinner:
 def _slugify(text: str) -> str:
     slug = re.sub(r"[^a-z0-9]+", "-", text.lower()).strip("-")
     return slug[:60] or "report"
+
+def _resolve_interrupt(payload: dict, auto: bool):
+    interrupt_type = payload.get("type")
+
+    if interrupt_type == "source_configuration":
+        return _ask_source_configuration(
+            verified_source_count=payload["verified_source_count"],
+            auto=auto,
+        )
+
+    if interrupt_type == "plan_approval":
+        return _ask_approval(
+            plan=payload["plan"],
+            auto=auto,
+        )
+
+    raise ValueError(f"Unknown interrupt payload: {payload}")
 
 def _ask_source_configuration(
     verified_source_count: int,
@@ -185,6 +199,23 @@ def _stream_graph(app, input_data, run_config, context):
 
     return result
 
+def _resolve_interrupt(payload: dict, auto: bool):
+    interrupt_type = payload.get("type")
+
+    if interrupt_type == "source_configuration":
+        return _ask_source_configuration(
+            verified_source_count=payload["verified_source_count"],
+            auto=auto,
+        )
+
+    if interrupt_type == "plan_approval":
+        return _ask_approval(
+            plan=payload["plan"],
+            auto=auto,
+        )
+
+    raise ValueError(f"Unknown interrupt payload: {payload}")
+
 def main() -> None:
     parser = argparse.ArgumentParser(description="Research a topic and write a cited report.")
     parser.add_argument("topic", help="What to research")
@@ -202,6 +233,7 @@ def main() -> None:
         verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal),
         resource_storage=LocalResourceStorage(),
         language_model=OllamaLanguageModel(),
+        event_publisher=InMemoryEventPublisher(),
     )
 
     result = _stream_graph(
@@ -212,34 +244,27 @@ def main() -> None:
     )
 
     while "__interrupt__" in result:
+
+        interrupts = result["__interrupt__"]
+
+        if len(interrupts) != 1:
+            raise RuntimeError(
+                f"Expected exactly one human interruption, got {len(interrupts)}"
+            )
+
         payload = result["__interrupt__"][0].value
 
-        interrupt_type = payload.get("type")
+        decision = _resolve_interrupt(payload, args.auto)
 
-        if interrupt_type == "source_configuration":
-            decision = _ask_source_configuration(
-                verified_source_count=payload["verified_source_count"],
-                auto=args.auto,
-            )
-
-        elif "plan" in payload:
-            decision = _ask_approval(
-                plan=payload["plan"],
-                auto=args.auto,
-            )
-
-        else:
-            raise ValueError(
-                f"Unknown interrupt payload: {payload}"
-            )
-
-        result = app.invoke(
+        result = _stream_graph(
+            app,
             Command(resume=decision),
             run_config,
-            context=context,
+            context,
         )
 
     report = result.get("report", "")
+
     if not report:
         log.error("run ended without a report — see trace: %s", trace_path)
         sys.exit(1)

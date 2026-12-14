@@ -77,6 +77,7 @@ def test_source_selection_flow(
             verified_source_reader=SQLAlchemyVerifiedSourceReader(lambda: session),
             resource_storage=MagicMock(),
             language_model=MagicMock(),
+            event_publisher=MagicMock(),
     )
 
     # ---------------------------------------------------------
