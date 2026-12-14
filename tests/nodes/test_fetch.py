@@ -4,6 +4,10 @@ from research_agent import nodes
 
 from research_agent.discovery import fetcher
 
+from langgraph.runtime import Runtime
+
+from research_agent.discovery.runtime import ResearchContext
+
 from unittest.mock import MagicMock
 
 from threading import Barrier, Lock
@@ -21,10 +25,19 @@ from research_agent.ingestion.acquisition import _build_acquisition_result
 
 from research_agent.core.models.resource import Resource, ResourceType
 
+
+def make_runtime():
+    context = ResearchContext(
+        verified_source_reader=MagicMock(),
+        resource_storage=MagicMock(),
+    )
+
+    return Runtime(context=context)
+
 def test_fetch_accumulates_acquired_resources(monkeypatch):
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         calls.append(search_result.url)
 
         assert options.store_original is True
@@ -57,7 +70,8 @@ def test_fetch_accumulates_acquired_resources(monkeypatch):
         {
             "search_results": new_results,
             "acquired_resources": [previous_resource],
-        }
+        },
+        runtime=make_runtime(),
     )
 
     assert len(calls) == 2
@@ -72,7 +86,7 @@ def test_fetch_accumulates_acquired_resources(monkeypatch):
     assert out["acquired_resources"][2].discoveries[0].url == "https://b.com"
 
 def test_fetch_continues_after_unexpected_acquisition_error(monkeypatch):
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result,resource_storage, options=None):
         if "bad" in search_result.url:
             raise RuntimeError("Unexpected failure")
 
@@ -87,7 +101,12 @@ def test_fetch_continues_after_unexpected_acquisition_error(monkeypatch):
         SearchResult(title="Good", url="https://good.com"),
     ]
 
-    out = nodes.fetch({"search_results": results})
+    out = nodes.fetch(
+            {
+                "search_results": results
+            },
+            runtime=make_runtime(),
+            )
 
     acquired = out["acquired_resources"]
 
@@ -136,7 +155,7 @@ def test_fetch_retries_resource_discovered_by_final_url(
 
     calls = []
 
-    def fake_acquire_resource(search_result, options):
+    def fake_acquire_resource(search_result, resource_storage, options):
         calls.append(search_result.url)
         return successful_acquisition
 
@@ -152,10 +171,13 @@ def test_fetch_retries_resource_discovered_by_final_url(
         2,
     )
 
-    result = nodes.fetch({
-        "search_results": [new_search_result],
-        "acquired_resources": [previous_resource],
-    })
+    result = nodes.fetch(
+            {
+            "search_results": [new_search_result],
+            "acquired_resources": [previous_resource],
+            },
+            runtime=make_runtime(),
+        )
 
     assert calls == [final_url]
     assert len(result["acquired_resources"]) == 1
@@ -206,7 +228,7 @@ def test_fetch_matches_final_url_without_resource(
 
     calls = []
 
-    def fake_acquire_resource(search_result, options):
+    def fake_acquire_resource(search_result, resource_storage, options):
         calls.append(search_result.url)
         return successful_acquisition
 
@@ -225,7 +247,9 @@ def test_fetch_matches_final_url_without_resource(
     result = nodes.fetch({
         "search_results": [new_search_result],
         "acquired_resources": [previous_resource],
-    })
+        },
+        runtime=make_runtime(),
+        )
 
     assert calls == [final_url]
     assert len(result["acquired_resources"]) == 1
@@ -277,7 +301,7 @@ def test_fetch_respects_max_concurrent_acquisitions(monkeypatch):
     active = 0
     max_active = 0
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         nonlocal active, max_active
 
         with lock:
@@ -301,7 +325,12 @@ def test_fetch_respects_max_concurrent_acquisitions(monkeypatch):
         for i in range(4)
     ]
 
-    out = nodes.fetch({"search_results": results})
+    out = nodes.fetch(
+            {
+                "search_results": results
+            },
+            runtime=make_runtime(),
+            )
 
     assert len(out["acquired_resources"]) == 4
     assert max_active == 2
@@ -309,7 +338,7 @@ def test_fetch_respects_max_concurrent_acquisitions(monkeypatch):
 def test_fetch_deduplicates_same_url_within_round(monkeypatch):
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         calls.append(search_result.url)
         return AcquisitionResult(status=AcquisitionStatus.SUCCESS)
 
@@ -322,7 +351,12 @@ def test_fetch_deduplicates_same_url_within_round(monkeypatch):
         SearchResult(title="Duplicate", url=url),
     ]
 
-    out = nodes.fetch({"search_results": results})
+    out = nodes.fetch(
+            {
+                "search_results": results
+            },
+            runtime=make_runtime(),
+            )
 
     assert calls == [url]
     assert len(out["acquired_resources"]) == 1
@@ -353,16 +387,19 @@ def test_fetch_does_not_retry_after_attempt_limit(monkeypatch):
 
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         calls.append(search_result.url)
         return AcquisitionResult(status=AcquisitionStatus.SUCCESS)
 
     monkeypatch.setattr(fetcher, "acquire_resource", fake_acquire)
 
-    out = nodes.fetch({
-        "search_results": [search_result],
-        "acquired_resources": [previous_resource],
-    })
+    out = nodes.fetch(
+            {
+            "search_results": [search_result],
+            "acquired_resources": [previous_resource],
+            },
+            runtime=make_runtime(),
+            )
 
     assert calls == []
     assert out["acquired_resources"][0] is previous_resource
@@ -392,7 +429,7 @@ def test_fetch_schedules_existing_resource_only_once(monkeypatch):
 
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         calls.append(search_result.url)
         return AcquisitionResult(status=AcquisitionStatus.SUCCESS)
 
@@ -409,10 +446,13 @@ def test_fetch_schedules_existing_resource_only_once(monkeypatch):
         SearchResult(title="Final", url=final_url),
     ]
 
-    out = nodes.fetch({
-        "search_results": results,
-        "acquired_resources": [previous_resource],
-    })
+    out = nodes.fetch(
+            {
+            "search_results": results,
+            "acquired_resources": [previous_resource],
+            },
+            runtime=make_runtime(),
+        )
 
     assert len(calls) == 1
     assert len(out["acquired_resources"]) == 1
@@ -429,7 +469,7 @@ def test_fetch_preserves_input_order(monkeypatch):
         "https://c.com": 0.1,
     }
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         time.sleep(delays[search_result.url])
         completion_order.append(search_result.url)
 
@@ -449,8 +489,12 @@ def test_fetch_preserves_input_order(monkeypatch):
         SearchResult(title="C", url="https://c.com"),
     ]
 
-    out = nodes.fetch({"search_results": results})
-
+    out = nodes.fetch(
+            {
+                "search_results": results
+            },
+            runtime=make_runtime(),
+            )
     output_order = [
         item.discoveries[0].url
         for item in out["acquired_resources"]

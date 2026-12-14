@@ -2,11 +2,14 @@
 
 from uuid import uuid4
 
+from concurrent.futures import ThreadPoolExecutor
+from threading import Barrier
+
 import pytest
 
 from research_agent.application.ports.resource_storage import StoredResource
 from research_agent.ingestion.storage import LocalResourceStorage
-
+import research_agent.ingestion.storage as storage_module
 
 @pytest.fixture
 def storage(tmp_path):
@@ -129,4 +132,47 @@ def test_exists_rejects_paths_outside_storage_root(
 ):
     with pytest.raises(ValueError):
         storage.exists("../outside.pdf")
+
+
+def test_store_handles_concurrent_identical_content(
+    tmp_path,
+    monkeypatch,
+):
+    storage = LocalResourceStorage(tmp_path)
+    content = b"<html><body>Concurrent content</body></html>"
+
+    barrier = Barrier(2)
+    original_replace = storage_module.os.replace
+
+    def synchronized_replace(source, destination):
+        barrier.wait(timeout=3)
+        return original_replace(source, destination)
+
+    monkeypatch.setattr(
+        storage_module.os,
+        "replace",
+        synchronized_replace,
+    )
+
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        futures = [
+            executor.submit(
+                storage.store,
+                uuid4(),
+                content,
+                ".html",
+            )
+            for _ in range(2)
+        ]
+
+        results = [future.result() for future in futures]
+
+    assert results[0].storage_path == results[1].storage_path
+    assert results[0].content_hash == results[1].content_hash
+
+    stored_file = tmp_path / results[0].storage_path
+
+    assert stored_file.exists()
+    assert stored_file.read_bytes() == content
+    assert list(tmp_path.glob("*.tmp")) == []
 

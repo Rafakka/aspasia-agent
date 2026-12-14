@@ -1,6 +1,11 @@
 
 import pytest
 
+from unittest.mock import MagicMock
+from langgraph.runtime import Runtime
+
+from research_agent.discovery.runtime import ResearchContext
+
 from research_agent.discovery import fetcher
 
 from research_agent import config, nodes
@@ -15,6 +20,14 @@ from research_agent.ingestion.acquisition import (
 )
 from research_agent.state import AcquiredResource
 
+
+def make_runtime():
+    context = ResearchContext(
+        verified_source_reader=MagicMock(),
+        resource_storage=MagicMock(),
+    )
+
+    return Runtime(context=context)
 
 
 @pytest.mark.parametrize(
@@ -144,7 +157,9 @@ def test_fetch_skips_previously_successful_source(monkeypatch):
             )
         ],
         "acquired_resources": [previous],
-    })
+    },
+        runtime=make_runtime()
+    )
 
     assert len(out["acquired_resources"]) == 1
     assert out["acquired_resources"][0].attempt_count == 1
@@ -152,7 +167,7 @@ def test_fetch_skips_previously_successful_source(monkeypatch):
 def test_fetch_retries_retryable_source(monkeypatch):
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result,resource_storage, options=None):
         calls.append(search_result.url)
 
         return AcquisitionResult(
@@ -185,7 +200,9 @@ def test_fetch_retries_retryable_source(monkeypatch):
             )
         ],
         "acquired_resources": [previous],
-    })
+        },
+        runtime=make_runtime(),
+        )
 
     acquired = out["acquired_resources"]
 
@@ -221,9 +238,11 @@ def test_fetch_skips_non_retryable_source(monkeypatch):
                 title="PDF Source",
                 url="https://example.com/document.pdf",
             )
-        ],
+    ],
         "acquired_resources": [previous],
-    })
+    },
+        runtime=make_runtime(),
+    )
 
     assert len(out["acquired_resources"]) == 1
     assert out["acquired_resources"][0].attempt_count == 1
@@ -258,7 +277,9 @@ def test_fetch_does_not_retry_after_max_attempts(monkeypatch):
             )
         ],
         "acquired_resources": [previous],
-    })
+    },
+        runtime=make_runtime(),
+    )
 
     assert len(out["acquired_resources"]) == 1
     assert out["acquired_resources"][0].attempt_count == 2
@@ -306,7 +327,7 @@ def test_fetch_and_route_across_two_search_rounds(monkeypatch):
 
     calls = []
 
-    def fake_acquire(search_result, options=None):
+    def fake_acquire(search_result, resource_storage, options=None):
         calls.append(search_result.url)
 
         if len(calls) == 1:
@@ -333,7 +354,9 @@ def test_fetch_and_route_across_two_search_rounds(monkeypatch):
 
     first_fetch = nodes.fetch({
         "search_results": [first_result],
-    })
+    },
+    runtime=make_runtime(),
+        )
 
     first_resources = first_fetch["acquired_resources"]
 
@@ -356,7 +379,9 @@ def test_fetch_and_route_across_two_search_rounds(monkeypatch):
     second_fetch = nodes.fetch({
         "search_results": [second_result],
         "acquired_resources": first_resources,
-    })
+    },
+        runtime=make_runtime(),
+        )
 
     second_resources = second_fetch["acquired_resources"]
 

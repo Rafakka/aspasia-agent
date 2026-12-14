@@ -1,5 +1,6 @@
 from research_agent.discovery.runtime import ResearchContext
 
+from unittest.mock import MagicMock
 
 class FakeVerifiedSourceReader:
     def list_verified_domains(self) -> set[str]:
@@ -10,7 +11,8 @@ def test_research_context_provides_verified_source_reader():
     reader = FakeVerifiedSourceReader()
 
     context = ResearchContext(
-        verified_source_reader=reader
+        verified_source_reader=reader,
+        resource_storage=MagicMock(),
     )
 
     assert context.verified_source_reader is reader

@@ -1,5 +1,8 @@
 
+
 from types import SimpleNamespace
+
+from unittest.mock import MagicMock
 
 import pytest
 
@@ -22,7 +25,8 @@ def runtime():
 
     return SimpleNamespace(
         context=ResearchContext(
-            verified_source_reader=reader
+            verified_source_reader=reader,
+            resource_storage=MagicMock(),
         )
     )
 
@@ -76,7 +80,8 @@ def test_configure_sources_falls_back_to_all_when_catalog_is_empty(
 ):
     runtime = SimpleNamespace(
         context=ResearchContext(
-            verified_source_reader=FakeVerifiedSourceReader(set())
+            verified_source_reader=FakeVerifiedSourceReader(set()),
+            resource_storage=MagicMock(),
         )
     )
 
