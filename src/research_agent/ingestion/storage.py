@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 from uuid import UUID, uuid4
 
-from research_agent.core.models.resource import Resource, ResourceType
+from research_agent.core.models.resource import ResourceType
 from research_agent.application.ports.resource_storage import StoredResource
 
 
@@ -19,6 +19,7 @@ RESOURCE_EXTENSIONS = {
     ResourceType.IMAGE: ".img",
     ResourceType.OTHER: ".bin",
 }
+
 
 
 def get_storage_root() -> Path:
@@ -38,42 +39,6 @@ def calculate_sha256(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
 
-def get_file_extension(resource: Resource) -> str:
-    """Determine a safe extension based on resource metadata."""
-
-    mime_type = (
-        (resource.mime_type or "")
-        .split(";")[0]
-        .strip()
-        .lower()
-    )
-
-    mime_extensions = {
-        "text/html": ".html",
-        "application/xhtml+xml": ".xhtml",
-        "application/pdf": ".pdf",
-        "text/csv": ".csv",
-        "application/csv": ".csv",
-        "application/vnd.ms-excel": ".xls",
-        (
-            "application/vnd.openxmlformats-officedocument."
-            "spreadsheetml.sheet"
-        ): ".xlsx",
-        "image/png": ".png",
-        "image/jpeg": ".jpg",
-        "image/gif": ".gif",
-        "image/webp": ".webp",
-    }
-
-    if mime_type in mime_extensions:
-        return mime_extensions[mime_type]
-
-    return RESOURCE_EXTENSIONS.get(
-        resource.resource_type,
-        ".bin",
-    )
-
-
 class LocalResourceStorage:
     """Local filesystem adapter for ResourceStorage."""
 
@@ -83,6 +48,19 @@ class LocalResourceStorage:
             if storage_root is not None
             else get_storage_root()
         )
+
+    def _already_stored(
+        self,
+        absolute_path: Path,
+        content: bytes,
+    ) -> bool:
+        try:
+            return (
+                absolute_path.is_file()
+                and absolute_path.read_bytes() == content
+            )
+        except OSError:
+            return False
 
     def store(
         self,
@@ -117,10 +95,7 @@ class LocalResourceStorage:
                     os.replace(temporary_path, absolute_path)
 
                 except OSError:
-                    if (
-                        absolute_path.exists()
-                        and absolute_path.read_bytes() == content
-                    ):
+                    if self._already_stored(absolute_path, content):
                         temporary_path.unlink(missing_ok=True)
                     else:
                         raise

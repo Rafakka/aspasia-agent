@@ -17,7 +17,7 @@ from research_agent.discovery.models import SearchResult
 
 from research_agent.application.ports.resource_storage import ResourceStorage
 
-from research_agent.ingestion.storage import get_file_extension
+from research_agent.ingestion.resource_metadata import get_file_extension
 
 logger = logging.getLogger(__name__)
 
@@ -313,8 +313,7 @@ def acquire_resource(
                 code="PDF_EXTRACTION_UNSUPPORTED",
                 message=(
                     "PDF extraction is not currently supported. "
-                    f"The original file is available at: "
-                    f"{resource.storage_path}"
+                    "The original resource file was preserved in storage. "
                 ),
             ),
         )

@@ -5,7 +5,9 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 
 from research_agent import config
 
-from research_agent.state import AcquiredResource, SearchResult
+from research_agent.discovery.models import SearchResult
+from research_agent.state import AcquiredResource
+
 
 from research_agent.toolkit import filters
 
