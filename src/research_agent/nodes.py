@@ -2,6 +2,8 @@
 
 import logging
 
+from urllib.parse import urlparse
+
 from time import perf_counter
 
 from langgraph.runtime import Runtime
@@ -28,10 +30,15 @@ from research_agent.discovery.source_selection import (
 
 from research_agent.discovery.fetcher import fetch_resources
 
+from research_agent.application.event_factory import create_research_event
+
+from research_agent.application.events import ResearchEventType
+
 from . import config
 from .toolkit import filters, search as search_tool
 
 from .state import (
+    AcquiredResource,
     ResearchPlan,
     ResearchState,
     SourceSelection,
@@ -101,6 +108,19 @@ Requirements:
 - Do not invent facts that are not in the sources."""
 
 
+def publish_event(
+    runtime: Runtime[ResearchContext],
+    event_type: ResearchEventType,
+    payload: dict,
+) -> None:
+    runtime.context.event_publisher.publish(
+        create_research_event(
+            research_id=runtime.context.research_id,
+            event_type=event_type,
+            payload=payload,
+        )
+    )
+
 def plan(
         state: ResearchState,
         runtime: Runtime[ResearchContext],
@@ -126,6 +146,15 @@ def plan(
     except RuntimeError:
         writer = lambda event: None
 
+    publish_event(
+            runtime,
+            "stage_started",
+            {
+                "stage":"planning",
+                "description":"Drafting the research plan",
+                },
+            )
+
     writer(operation_started("planner"))
 
     started_at = perf_counter()
@@ -149,6 +178,15 @@ def plan(
                     status=status,
                     )
                 )
+        publish_event(
+            runtime,
+            "stage_completed",
+            {
+                "stage": "planning",
+                "status": status,
+                "duration": duration,
+            },
+        )
 
     log.info("plan: objective=%r queries=%s", research_plan.objective, research_plan.search_queries)
     # stored as a plain dict so checkpointed state stays serializer-friendly
@@ -295,7 +333,32 @@ def select_sources(
     """LLM triage: pick which search results are worth fetching."""
 
     candidates = state["search_results"]
+
+    publish_event(
+        runtime,
+        "stage_started",
+        {
+            "stage": "source_selection",
+            "description": "Selecting relevant sources",
+        },
+    )
+
     if not candidates:
+        publish_event(
+            runtime,
+            "sources_not_found",
+            {"reason": "no_candidates"},
+        )
+
+        publish_event(
+            runtime,
+            "stage_completed",
+            {
+                "stage": "source_selection",
+                "status": "success",
+            },
+        )
+
         return {"search_results": []}
 
     listing = "\n".join(
@@ -309,11 +372,14 @@ def select_sources(
         max_sources=config.MAX_SOURCES,
     )
 
+
     log.info(
         "select_sources: sending %d candidates, %d characters to LLM",
         min(len(candidates), 40),
         len(prompt),
     )
+
+
 
     try:
         writer = get_stream_writer()
@@ -330,9 +396,50 @@ def select_sources(
             prompt=prompt,
             schema=SourceSelection,
         )
+
+        by_url = {r.url: r for r in candidates}
+
+        chosen = [
+            by_url[url]
+            for url in selection.urls
+            if url in by_url
+        ][: config.MAX_SOURCES]
+
+        if chosen:
+            publish_event(
+                runtime,
+                "sources_selected",
+                {
+                    "count": len(chosen),
+                    "sources": [
+                        {
+                            "title": source.title,
+                            "url": source.url,
+                            "snippet": source.snippet,
+                            "domain": urlparse(source.url).netloc,
+                        }
+                        for source in chosen
+                    ],
+                },
+            )
+        else:
+            publish_event(
+                runtime,
+                "sources_not_found",
+                {"reason": "no_eligible_sources"},
+            )
+
+        log.info(
+            "select_sources: LLM completed in %.2f seconds",
+            perf_counter() - started_at,
+        )
+
+        return {"search_results": chosen}
+
     except Exception:
         status = "error"
         raise
+
     finally:
         elapsed = perf_counter() - started_at
 
@@ -344,52 +451,104 @@ def select_sources(
             )
         )
 
-    log.info(
-        "select_sources: LLM completed in %.2f seconds",
-        elapsed,
-    )
-
-    by_url = {r.url: r for r in candidates}
-
-    chosen = [
-        by_url[url]
-        for url in selection.urls
-        if url in by_url
-    ][: config.MAX_SOURCES]
-
-    log.info(
-        "select_sources: fetching %d of %d candidates",
-        len(chosen),
-        len(candidates),
-    )
-
-    return {"search_results": chosen}
+        publish_event(
+            runtime,
+            "stage_completed",
+            {
+                "stage": "source_selection",
+                "status": status,
+                "duration": elapsed,
+            },
+        )
 
 
 def fetch(
-        state: ResearchState,
-        runtime: Runtime[ResearchContext],
-        ) -> dict:
+    state: ResearchState,
+    runtime: Runtime[ResearchContext],
+) -> dict:
+    """Acquire selected sources and publish individual progress events."""
 
-    start = perf_counter()
+    def on_acquisition_completed(
+        resource_record: AcquiredResource,
+    ) -> None:
+        acquisition = resource_record.acquisition
+        resource = acquisition.resource
 
-    acquired_resources = fetch_resources(
-        search_results=state.get("search_results", []),
-        acquired_resources=state.get("acquired_resources", []),
-        resource_storage=runtime.context.resource_storage,
-    )
+        discovery = resource_record.discoveries[0]
 
-    duration = perf_counter() - start
+        publish_event(
+            runtime,
+            "resource_acquired",
+            {
+                "resource_id": str(resource.id) if resource else None,
+                "title": discovery.title,
+                "original_url": acquisition.original_url,
+                "final_url": acquisition.final_url,
+                "resource_type": (
+                    resource.resource_type.value if resource else None
+                ),
+                "status": acquisition.status.value,
+                "attempt": resource_record.attempt_count,
+            },
+        )
 
-    log.info(
-            "[PERF] fetch_resources | duration=%.2fs | resources=%d",
-            duration,
-            len(acquired_resources),
+        if (
+            resource is not None
+            and acquisition.extracted_content
+            and acquisition.extracted_content.strip()
+        ):
+            publish_event(
+                runtime,
+                "resource_extracted",
+                {
+                    "resource_id": str(resource.id),
+                    "title": discovery.title,
+                    "content_available": True,
+                },
             )
 
-    return {
-        "acquired_resources": acquired_resources,
-    }
+    publish_event(
+        runtime,
+        "stage_started",
+        {
+            "stage": "acquisition",
+            "description": "Acquiring selected resources",
+        },
+    )
+
+    start = perf_counter()
+    status = "success"
+
+    try:
+        acquired_resources = fetch_resources(
+            search_results=state.get("search_results", []),
+            acquired_resources=state.get("acquired_resources", []),
+            resource_storage=runtime.context.resource_storage,
+            on_acquisition_completed=on_acquisition_completed,
+        )
+    except Exception:
+        status = "error"
+        raise
+    finally:
+        duration = perf_counter() - start
+
+        publish_event(
+            runtime,
+            "stage_completed",
+            {
+                "stage": "acquisition",
+                "status": status,
+                "duration": duration,
+            },
+        )
+
+    log.info(
+        "[PERF] fetch_resources | duration=%.2fs | resources=%d",
+        duration,
+        len(acquired_resources),
+    )
+
+    return {"acquired_resources": acquired_resources}
 
 def route_after_fetch(state: ResearchState) -> str:
     """Branch based on unique usable sources, or search again."""
@@ -430,72 +589,113 @@ def route_after_fetch(state: ResearchState) -> str:
     return "search"
 
 
+
 def synthesize(
-        state: ResearchState,
-        runtime: Runtime[ResearchContext],
-        ) -> dict:
+    state: ResearchState,
+    runtime: Runtime[ResearchContext],
+) -> dict:
     """Write the final cited markdown report from acquired resources."""
 
-    usable_resources = [
-        item
-        for item in state.get("acquired_resources", [])
-        if (
-            item.acquisition.extracted_content
-            and item.acquisition.extracted_content.strip()
-        )
-    ]
+    publish_event(
+        runtime,
+        "stage_started",
+        {
+            "stage": "synthesis",
+            "description": "Generating the research report",
+        },
+    )
 
-    if not usable_resources:
-        log.warning("synthesize: no usable resources available")
-        return {
-            "report": "zero recursos, favor consultar busca de fontes"
-        }
+    started_at = perf_counter()
+    status = "success"
 
-    source_blocks = "\n\n".join(
-        (
-            f'<source id="{i}">\n'
-            f'<discoveries>\n'
-            + "\n".join(
-                f'<discovery title="{discovery.title}" '
-                f'url="{discovery.url}" />'
-                for discovery in item.discoveries
+    try:
+        usable_resources = [
+            item
+            for item in state.get("acquired_resources", [])
+            if (
+                item.acquisition.extracted_content
+                and item.acquisition.extracted_content.strip()
             )
-            + '\n</discoveries>\n'
-            f'{item.acquisition.extracted_content}\n'
-            f'</source>'
+        ]
+
+        if not usable_resources:
+            status = "skipped"
+            log.warning("synthesize: no usable resources available")
+            return {
+                "report": "zero recursos, favor consultar busca de fontes"
+            }
+
+        source_blocks = "\n\n".join(
+            (
+                f'<source id="{i}">\n'
+                f'<discoveries>\n'
+                + "\n".join(
+                    f'<discovery title="{discovery.title}" '
+                    f'url="{discovery.url}" />'
+                    for discovery in item.discoveries
+                )
+                + '\n</discoveries>\n'
+                f'{item.acquisition.extracted_content}\n'
+                f'</source>'
+            )
+            for i, item in enumerate(usable_resources, start=1)
         )
-        for i, item in enumerate(usable_resources, start=1)
-    )
 
-    outline = "\n".join(
-        f"- {heading}" for heading in state["plan"]["outline"]
-    )
+        outline = "\n".join(
+            f"- {heading}" for heading in state["plan"]["outline"]
+        )
 
-    log.info(
-        "synthesize: writing report from %d usable resources",
-        len(usable_resources),
-    )
-
-    prompt = SYNTHESIZE_PROMPT.format(
-        topic=state["topic"],
-        objective=state["plan"]["objective"],
-        outline=outline,
-        sources=source_blocks,
-    )
-
-    with open("debug_synthesis_prompt.txt", "w", encoding="utf-8") as file:
-        file.write(prompt)
-
-    response = runtime.context.language_model.generate(prompt)
-
-    usage = response.usage
-
-    if usage:
         log.info(
-            "synthesize: done (input_tokens=%s output_tokens=%s)",
-            usage.input_tokens,
-            usage.output_tokens,
+            "synthesize: writing report from %d usable resources",
+            len(usable_resources),
         )
+
+        prompt = SYNTHESIZE_PROMPT.format(
+            topic=state["topic"],
+            objective=state["plan"]["objective"],
+            outline=outline,
+            sources=source_blocks,
+        )
+
+        with open("debug_synthesis_prompt.txt", "w", encoding="utf-8") as file:
+            file.write(prompt)
+
+        response = runtime.context.language_model.generate(prompt)
+
+        usage = response.usage
+
+        if usage:
+            log.info(
+                "synthesize: done (input_tokens=%s output_tokens=%s)",
+                usage.input_tokens,
+                usage.output_tokens,
+            )
+
+    except Exception:
+        status = "error"
+        raise
+
+    finally:
+        duration = perf_counter() - started_at
+
+        publish_event(
+            runtime,
+            "stage_completed",
+            {
+                "stage": "synthesis",
+                "status": status,
+                "duration": duration,
+            },
+        )
+
+    publish_event(
+        runtime,
+        "report_ready",
+        {
+            "format": "markdown",
+            "status": "ready",
+        },
+    )
 
     return {"report": response.text}
 

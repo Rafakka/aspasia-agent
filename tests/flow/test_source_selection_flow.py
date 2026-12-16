@@ -74,6 +74,7 @@ def test_source_selection_flow(
         session.commit()
 
     context = ResearchContext(
+            research_id=MagicMock(),
             verified_source_reader=SQLAlchemyVerifiedSourceReader(lambda: session),
             resource_storage=MagicMock(),
             language_model=MagicMock(),

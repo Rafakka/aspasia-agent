@@ -11,6 +11,7 @@ def test_research_context_provides_verified_source_reader():
     reader = FakeVerifiedSourceReader()
 
     context = ResearchContext(
+        research_id=MagicMock(),
         verified_source_reader=reader,
         resource_storage=MagicMock(),
         language_model=MagicMock(),

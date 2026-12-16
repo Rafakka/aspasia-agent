@@ -6,6 +6,8 @@ ResearchEventType = Literal[
     "research_started",
     "stage_started",
     "stage_completed",
+    "sources_selected",
+    "sources_not_found",
     "source_discovered",
     "resource_acquired",
     "resource_extracted",

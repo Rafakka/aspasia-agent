@@ -23,6 +23,7 @@ from research_agent.state import AcquiredResource
 
 def make_runtime():
     context = ResearchContext(
+        research_id=MagicMock(),
         verified_source_reader=MagicMock(),
         resource_storage=MagicMock(),
         language_model=MagicMock(),

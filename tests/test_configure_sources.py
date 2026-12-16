@@ -25,6 +25,7 @@ def runtime():
 
     return SimpleNamespace(
         context=ResearchContext(
+            research_id=MagicMock(),
             verified_source_reader=reader,
             resource_storage=MagicMock(),
             language_model=MagicMock(),
@@ -82,6 +83,7 @@ def test_configure_sources_falls_back_to_all_when_catalog_is_empty(
 ):
     runtime = SimpleNamespace(
         context=ResearchContext(
+            research_id=MagicMock(),
             verified_source_reader=FakeVerifiedSourceReader(set()),
             resource_storage=MagicMock(),
             language_model=MagicMock(),

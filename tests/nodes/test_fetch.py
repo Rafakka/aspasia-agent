@@ -26,8 +26,9 @@ from research_agent.ingestion.acquisition import _build_acquisition_result
 from research_agent.core.models.resource import Resource, ResourceType
 
 
-def make_runtime():
+def make_runtime(research_id="research_test"):
     context = ResearchContext(
+        research_id=research_id,
         verified_source_reader=MagicMock(),
         resource_storage=MagicMock(),
         language_model=MagicMock(),
@@ -509,5 +510,294 @@ def test_fetch_preserves_input_order(monkeypatch):
         "https://b.com",
         "https://c.com",
     ]
+
+
+def test_fetch_continues_after_callback_failure(monkeypatch):
+    calls = []
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        calls.append(search_result.url)
+        return AcquisitionResult(status=AcquisitionStatus.SUCCESS)
+
+    def failing_callback(resource_record):
+        raise RuntimeError("Event publishing failed")
+
+    monkeypatch.setattr(fetcher, "acquire_resource", fake_acquire)
+
+    results = [
+        SearchResult(title="A", url="https://a.com"),
+        SearchResult(title="B", url="https://b.com"),
+    ]
+
+    acquired_resources = fetcher.fetch_resources(
+        search_results=results,
+        acquired_resources=[],
+        resource_storage=MagicMock(),
+        on_acquisition_completed=failing_callback,
+    )
+
+    assert len(calls) == 2
+    assert len(acquired_resources) == 2
+
+    assert all(
+        resource.acquisition.status == AcquisitionStatus.SUCCESS
+        for resource in acquired_resources
+    )
+
+
+def test_fetch_publishes_resource_acquired_event(monkeypatch):
+    runtime = make_runtime()
+
+    search_result = SearchResult(
+        title="Example article",
+        url="https://example.com/article",
+    )
+
+    resource = Resource(
+        url=search_result.url,
+        resource_type=ResourceType.HTML,
+    )
+
+    acquisition = AcquisitionResult(
+        status=AcquisitionStatus.SUCCESS,
+        original_url=search_result.url,
+        final_url=search_result.url,
+        resource=resource,
+    )
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        return acquisition
+
+    monkeypatch.setattr(
+        fetcher,
+        "acquire_resource",
+        fake_acquire,
+    )
+
+    nodes.fetch(
+        {"search_results": [search_result]},
+        runtime=runtime,
+    )
+
+    events = [
+        call.args[0]
+        for call in runtime.context.event_publisher.publish.call_args_list
+    ]
+
+    acquired_events = [
+        event for event in events
+        if event["type"] == "resource_acquired"
+    ]
+
+    assert len(acquired_events) == 1
+
+    event = acquired_events[0]
+
+    assert event["research_id"] == "research_test"
+    assert event["payload"] == {
+        "resource_id": str(resource.id),
+        "title": "Example article",
+        "original_url": search_result.url,
+        "final_url": search_result.url,
+        "resource_type": ResourceType.HTML.value,
+        "status": AcquisitionStatus.SUCCESS.value,
+        "attempt": 1,
+    }
+
+def test_fetch_publishes_individual_event_for_each_acquisition(monkeypatch):
+    runtime = make_runtime()
+
+    results = [
+        SearchResult(title="Article A", url="https://a.com"),
+        SearchResult(title="Article B", url="https://b.com"),
+    ]
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        resource = Resource(
+            url=search_result.url,
+            resource_type=ResourceType.HTML,
+        )
+
+        return AcquisitionResult(
+            status=AcquisitionStatus.SUCCESS,
+            original_url=search_result.url,
+            final_url=search_result.url,
+            resource=resource,
+        )
+
+    monkeypatch.setattr(
+        fetcher,
+        "acquire_resource",
+        fake_acquire,
+    )
+
+    nodes.fetch(
+        {"search_results": results},
+        runtime=runtime,
+    )
+
+    events = [
+        call.args[0]
+        for call in runtime.context.event_publisher.publish.call_args_list
+    ]
+
+    acquired_events = [
+        event for event in events
+        if event["type"] == "resource_acquired"
+    ]
+
+    assert len(acquired_events) == 2
+
+    published_urls = {
+        event["payload"]["original_url"]
+        for event in acquired_events
+    }
+
+    assert published_urls == {
+        "https://a.com",
+        "https://b.com",
+    }
+
+    event_ids = {
+        event["event_id"]
+        for event in acquired_events
+    }
+
+    assert len(event_ids) == 2
+
+def test_fetch_publishes_resource_extracted_event(monkeypatch):
+    runtime = make_runtime()
+
+    search_result = SearchResult(
+        title="Example article",
+        url="https://example.com/article",
+    )
+
+    resource = Resource(
+        url=search_result.url,
+        resource_type=ResourceType.HTML,
+    )
+
+    acquisition = AcquisitionResult(
+        status=AcquisitionStatus.SUCCESS,
+        original_url=search_result.url,
+        final_url=search_result.url,
+        resource=resource,
+        extracted_content="Extracted article content",
+    )
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        return acquisition
+
+    monkeypatch.setattr(fetcher, "acquire_resource", fake_acquire)
+
+    nodes.fetch(
+        {"search_results": [search_result]},
+        runtime=runtime,
+    )
+
+    events = [
+        call.args[0]
+        for call in runtime.context.event_publisher.publish.call_args_list
+    ]
+
+    extracted_events = [
+        event for event in events
+        if event["type"] == "resource_extracted"
+    ]
+
+    assert len(extracted_events) == 1
+
+    assert extracted_events[0]["payload"] == {
+        "resource_id": str(resource.id),
+        "title": "Example article",
+        "content_available": True,
+    }
+
+def test_fetch_does_not_publish_extracted_event_for_pdf(monkeypatch):
+    runtime = make_runtime()
+
+    search_result = SearchResult(
+        title="Example PDF",
+        url="https://example.com/document.pdf",
+    )
+
+    resource = Resource(
+        url=search_result.url,
+        resource_type=ResourceType.PDF,
+    )
+
+    acquisition = AcquisitionResult(
+        status=AcquisitionStatus.UNSUPPORTED_EXTRACTION,
+        original_url=search_result.url,
+        final_url=search_result.url,
+        resource=resource,
+    )
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        return acquisition
+
+    monkeypatch.setattr(fetcher, "acquire_resource", fake_acquire)
+
+    nodes.fetch(
+        {"search_results": [search_result]},
+        runtime=runtime,
+    )
+
+    events = [
+        call.args[0]
+        for call in runtime.context.event_publisher.publish.call_args_list
+    ]
+
+    assert any(
+        event["type"] == "resource_acquired"
+        for event in events
+    )
+
+    assert not any(
+        event["type"] == "resource_extracted"
+        for event in events
+    )
+
+def test_fetch_does_not_publish_extracted_event_for_empty_content(monkeypatch):
+    runtime = make_runtime()
+
+    search_result = SearchResult(
+        title="Empty article",
+        url="https://example.com/empty",
+    )
+
+    resource = Resource(
+        url=search_result.url,
+        resource_type=ResourceType.HTML,
+    )
+
+    acquisition = AcquisitionResult(
+        status=AcquisitionStatus.PARTIAL,
+        original_url=search_result.url,
+        final_url=search_result.url,
+        resource=resource,
+        extracted_content="   ",
+    )
+
+    def fake_acquire(search_result, resource_storage, options=None):
+        return acquisition
+
+    monkeypatch.setattr(fetcher, "acquire_resource", fake_acquire)
+
+    nodes.fetch(
+        {"search_results": [search_result]},
+        runtime=runtime,
+    )
+
+    events = [
+        call.args[0]
+        for call in runtime.context.event_publisher.publish.call_args_list
+    ]
+
+    assert not any(
+        event["type"] == "resource_extracted"
+        for event in events
+    )
 
 

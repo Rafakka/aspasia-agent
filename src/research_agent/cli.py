@@ -10,10 +10,13 @@ import logging
 import re
 import sys
 import threading
-import uuid
 from pathlib import Path
 
 from langgraph.types import Command
+
+from research_agent.toolkit.ider import generate_id
+
+from research_agent.application.event_factory import create_research_event
 
 from research_agent.core.persistence.repositories.sqlalchemy_verified_source_reader import (
     SQLAlchemyVerifiedSourceReader,
@@ -227,57 +230,109 @@ def main() -> None:
     log.info("run start: topic=%r auto=%s", args.topic, args.auto)
 
     app = compile_graph()
-    run_config = {"configurable": {"thread_id": str(uuid.uuid4())}}
+
+    research_id = generate_id()
+
+    run_config = {"configurable": {"thread_id": research_id} }
 
     context = ResearchContext(
+        research_id=research_id,
         verified_source_reader=SQLAlchemyVerifiedSourceReader(SessionLocal),
         resource_storage=LocalResourceStorage(),
         language_model=OllamaLanguageModel(),
         event_publisher=InMemoryEventPublisher(),
     )
 
-    result = _stream_graph(
-        app,
-        {"topic": args.topic},
-        run_config,
-        context,
-    )
-
-    while "__interrupt__" in result:
-
-        interrupts = result["__interrupt__"]
-
-        if len(interrupts) != 1:
-            raise RuntimeError(
-                f"Expected exactly one human interruption, got {len(interrupts)}"
+    context.event_publisher.publish(
+        create_research_event(
+            research_id=research_id,
+            event_type="research_started",
+            payload={"topic":args.topic},
             )
+        )
 
-        payload = result["__interrupt__"][0].value
-
-        decision = _resolve_interrupt(payload, args.auto)
-
+    try:
         result = _stream_graph(
             app,
-            Command(resume=decision),
+            {"topic": args.topic},
             run_config,
             context,
         )
+
+        while "__interrupt__" in result:
+            interrupts = result["__interrupt__"]
+
+            if len(interrupts) != 1:
+                raise RuntimeError(
+                    f"Expected exactly one human interruption, got {len(interrupts)}"
+                )
+
+            payload = interrupts[0].value
+            decision = _resolve_interrupt(payload, args.auto)
+
+            result = _stream_graph(
+                app,
+                Command(resume=decision),
+                run_config,
+                context,
+            )
+
+    except Exception as exc:
+        log.exception(
+            "Research execution failed: research_id=%s",
+            research_id,
+        )
+
+        try:
+            context.event_publisher.publish(
+                create_research_event(
+                    research_id=research_id,
+                    event_type="research_failed",
+                    payload={
+                        "reason": "execution_error",
+                        "error_type": type(exc).__name__,
+                        "message": str(exc),
+                    },
+                )
+            )
+        except Exception:
+            log.exception("Failed to publish research_failed event")
+
+        raise
 
     report = result.get("report", "")
 
     if not report:
         log.error("run ended without a report — see trace: %s", trace_path)
+
+        context.event_publisher.publish(
+            create_research_event(
+                research_id=research_id,
+                event_type="research_failed",
+                payload={"reason": "report_not_generated"},
+            )
+        )
+
         sys.exit(1)
 
     out_dir = Path(args.out_dir)
-    out_dir.mkdir(exist_ok=True)
+    out_dir.mkdir(parents=True, exist_ok=True)
+
     out_path = out_dir / f"report-{_slugify(args.topic)}.md"
     out_path.write_text(report, encoding="utf-8")
 
-    log.info("run complete: report=%s sources=%d", out_path, len(result.get("sources", [])))
-    print(f"\nReport written to {out_path}")
-    print(f"Full trace at {trace_path}")
+    log.info("Report saved: %s", out_path)
 
+    context.event_publisher.publish(
+        create_research_event(
+            research_id=research_id,
+            event_type="research_completed",
+            payload={
+                "status": "success",
+                "report_available": True,
+            },
+        )
+    )
 
 if __name__ == "__main__":
     main()

@@ -3,11 +3,15 @@ import logging
 
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
+from collections.abc import Callable
+
 from research_agent import config
 
 from research_agent.discovery.models import SearchResult
+
 from research_agent.state import AcquiredResource
 
+AcquisitionCallback = Callable[[AcquiredResource], None]
 
 from research_agent.toolkit import filters
 
@@ -185,6 +189,7 @@ def _execute_acquisition_jobs(
     jobs: list[dict],
     options: AcquisitionOptions,
     resource_storage: ResourceStorage,
+    on_acquisition_completed: AcquisitionCallback | None = None,
 ) -> dict[int, tuple[AcquiredResource, int | None]]:
 
     # Execute acquisitions concurrently amd collet their results
@@ -231,6 +236,15 @@ def _execute_acquisition_jobs(
                 attempt_count=job["attempt_count"],
             )
 
+            if on_acquisition_completed:
+                try:
+                    on_acquisition_completed(resource_record)
+                except Exception:
+                    log.exception(
+                            "Failed to publish acquisition progress for %s",
+                            job["result"].url,
+                            )
+
             completed_results[job["position"]] = (
                 resource_record,
                 job["existing_index"],
@@ -275,6 +289,7 @@ def fetch_resources(
         search_results: list[SearchResult],
         acquired_resources: list[AcquiredResource],
         resource_storage: ResourceStorage,
+        on_acquisition_completed: AcquisitionCallback | None = None,
         ) -> list[AcquiredResource]:
 
     accumulated_resources = list(acquired_resources)
@@ -294,6 +309,7 @@ def fetch_resources(
             jobs,
             options,
             resource_storage,
+            on_acquisition_completed,
             )
 
     return _consolidate_acquisition_results(
